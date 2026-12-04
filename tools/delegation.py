@@ -3,6 +3,7 @@ from agent.subagents.summarizer import summarization_agent
 from agent.subagents.researcher import research_agent
 from agent.subagents.web_search import web_search_agent
 
+# Every sub-agent is registered here so routing and discovery stay in one place.
 SUBAGENT_REGISTRY = {
     "summarization_agent": {
         "callable": summarization_agent,

@@ -13,8 +13,9 @@ client = OpenAI(
 
 @traceable(name="researcher_agent")
 def research_agent(question: str) -> str:
-    """Generate a structured research response for a question."""
+    """Generate a structured research response using the same Nebius model."""
 
+    # This prompt defines the research agent's role and required response format.
     system_prompt = """
 You are an expert research assistant specializing in comprehensive information synthesis.
 
@@ -35,7 +36,7 @@ Output format:
 Be comprehensive but concise. Focus on quality and actionable information."""
 
     response = client.chat.completions.create(
-        model="moonshotai/Kimi-K2-Thinking",
+        model="google/gemma-3-27b-it",
         messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": question}

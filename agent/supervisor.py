@@ -16,6 +16,7 @@ client = OpenAI(
 
 
 class SupervisorState(TypedDict):
+    """Shared data that moves through every LangGraph supervisor node."""
     input: str
     todos: List[str]
     completed_todos: List[str]
@@ -27,6 +28,7 @@ class SupervisorState(TypedDict):
 
 
 def _build_prior_context(state: SupervisorState, current_idx: int) -> str:
+    """Include short previews of earlier TODO results for task continuity."""
     previous = []
     for i in range(current_idx):
         prev_file = f"todo_{i + 1}_result.txt"
@@ -36,17 +38,21 @@ def _build_prior_context(state: SupervisorState, current_idx: int) -> str:
 
 
 def decide_delegation(todo_item: str, registry: dict, context: str) -> dict:
+    """Choose a sub-agent using simple keywords, or execute with the main model."""
     lowered = todo_item.lower()
     task_input = f"{todo_item}{context}" if context else todo_item
 
+    # Check web-search wording first because it is the most specific operation.
     if any(word in lowered for word in ["search", "web", "latest", "current", "news", "source"]):
         if "web_search_agent" in registry:
             return {"delegate_to": "web_search_agent", "task_input": task_input}
 
+    # Route summarization requests to the dedicated summarizer workflow.
     if "summarize" in lowered or "summary" in lowered:
         if "summarization_agent" in registry:
             return {"delegate_to": "summarization_agent", "task_input": task_input}
 
+    # Route investigation-style requests to the researcher sub-agent.
     if any(word in lowered for word in ["research", "investigate", "find", "explore", "compare"]):
         if "researcher_agent" in registry:
             return {"delegate_to": "researcher_agent", "task_input": task_input}
@@ -56,8 +62,10 @@ def decide_delegation(todo_item: str, registry: dict, context: str) -> dict:
 
 @traceable(name="planning_node")
 def planning_node(state: SupervisorState) -> SupervisorState:
+    """Convert the user's request into a numbered list of TODO steps."""
     try:
         todos = write_todos(state["input"])
+        # Save the plan inside state so it can be shown and used later.
         state["files"]["todos.txt"] = "\n".join(
             [f"{i + 1}. {todo}" for i, todo in enumerate(todos)]
         )
@@ -74,6 +82,7 @@ def planning_node(state: SupervisorState) -> SupervisorState:
 
 @traceable(name="execution_node")
 def execution_node(state: SupervisorState) -> SupervisorState:
+    """Execute exactly one TODO step, then advance to the next step."""
     current_idx = state["current_todo_index"]
     if current_idx >= len(state["todos"]):
         return {**state, "status": "executed"}
@@ -82,18 +91,21 @@ def execution_node(state: SupervisorState) -> SupervisorState:
     todo_number = current_idx + 1
 
     try:
+        # Pass context from previous steps so later work builds on earlier work.
         context = _build_prior_context(state, current_idx)
 
         delegation = decide_delegation(todo_item, list_subagents(), context)
         if delegation["delegate_to"]:
+            # Specialized sub-agents handle research, summaries, and web searches.
             result = delegate_task(delegation["task_input"], delegation["delegate_to"])
         else:
+            # Unmatched tasks are handled directly by the main LLM.
             prompt = (
                 "Execute the task clearly and concisely. "
                 "Use bullets where helpful."
             )
             response = client.chat.completions.create(
-                model="moonshotai/Kimi-K2-Thinking",
+                model="google/gemma-3-27b-it",
                 messages=[
                     {"role": "system", "content": prompt},
                     {"role": "user", "content": f"Task: {todo_item}{context}"}
@@ -105,9 +117,11 @@ def execution_node(state: SupervisorState) -> SupervisorState:
             content = choice.message.content if choice and getattr(choice, "message", None) else None
             result = content.strip() if content else "Model returned empty content."
 
+        # Store this step separately; the virtual file system is just a state dictionary.
         result_filename = f"todo_{todo_number}_result.txt"
         state["files"][result_filename] = result
 
+        # Record successful completion and move the index to the following TODO.
         completed = state["completed_todos"].copy()
         completed.append(todo_item)
 
@@ -122,6 +136,7 @@ def execution_node(state: SupervisorState) -> SupervisorState:
 
 
 def should_continue_execution(state: SupervisorState) -> str:
+    """Tell LangGraph whether to execute again or move to synthesis."""
     if state.get("error"):
         return "synthesize"
     if state["current_todo_index"] >= len(state["todos"]):
@@ -131,6 +146,7 @@ def should_continue_execution(state: SupervisorState) -> str:
 
 @traceable(name="synthesis_node")
 def synthesis_node(state: SupervisorState) -> SupervisorState:
+    """Combine completed step results and ask the model for a final answer."""
     try:
         todos = state["todos"]
         all_results = []
@@ -159,7 +175,7 @@ def synthesis_node(state: SupervisorState) -> SupervisorState:
             "Use sections and bullets when helpful."
         )
         response = client.chat.completions.create(
-            model="moonshotai/Kimi-K2-Thinking",
+            model="google/gemma-3-27b-it",
             messages=[
                 {"role": "system", "content": synthesis_prompt},
                 {"role": "user", "content": f"Task: {state['input']}\n\nResults:\n{chr(10).join(all_results)}"}
@@ -184,17 +200,22 @@ def synthesis_node(state: SupervisorState) -> SupervisorState:
 
 
 def build_supervisor_graph():
+    """Build the supervisor state machine: plan once, execute repeatedly, then synthesize."""
     workflow = StateGraph(SupervisorState)
+    # Register each phase as a named node in the LangGraph workflow.
     workflow.add_node("plan", planning_node)
     workflow.add_node("execute", execution_node)
     workflow.add_node("synthesize", synthesis_node)
+    # Planning is always the first phase.
     workflow.set_entry_point("plan")
     workflow.add_edge("plan", "execute")
+    # Execution decides at runtime whether to repeat or finish.
     workflow.add_conditional_edges(
         "execute",
         should_continue_execution,
         {"execute": "execute", "synthesize": "synthesize"}
     )
+    # The synthesized answer is the final state of the workflow.
     workflow.add_edge("synthesize", END)
     return workflow.compile()
 
@@ -204,6 +225,7 @@ supervisor_graph = build_supervisor_graph()
 
 @traceable(name="supervisor_agent")
 def supervisor_agent(user_input: str) -> SupervisorState:
+    """Create the initial state and run the complete LangGraph workflow."""
     initial_state = SupervisorState(
         input=user_input,
         todos=[],

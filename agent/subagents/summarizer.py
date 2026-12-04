@@ -15,6 +15,7 @@ client = OpenAI(
 
 
 class SummarizerState(TypedDict):
+	"""The text received as input and the summary produced by the node."""
 	text: str
 	summary: str
 
@@ -38,7 +39,7 @@ Your approach:
 Focus on what matters most while maintaining accuracy and context."""
 
 	response = client.chat.completions.create(
-		model="moonshotai/Kimi-K2-Thinking",
+		model="google/gemma-3-27b-it",
 		messages=[
 			{"role": "system", "content": system_prompt},
 			{"role": "user", "content": state["text"]}

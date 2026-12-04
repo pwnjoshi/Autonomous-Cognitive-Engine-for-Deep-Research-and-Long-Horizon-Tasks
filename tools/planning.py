@@ -12,8 +12,9 @@ client = OpenAI(
 
 @traceable(name="write_todos_planning_tool")
 def write_todos(task: str) -> list[str]:
-    """Break a user task into 6 ordered TODO items."""
+    """Ask the model to break a user task into exactly six ordered TODO items."""
 
+    # Instructions tell the model the required count, style, and output format.
     system_prompt = """
 You are an expert task planning and decomposition agent.
 
@@ -42,7 +43,7 @@ Example:
 """
 
     response = client.chat.completions.create(
-        model="moonshotai/Kimi-K2-Thinking",
+        model="google/gemma-3-27b-it",
         messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": task}
@@ -53,6 +54,7 @@ Example:
     raw_output = response.choices[0].message.content.strip()
 
     todos = []
+    # Parse only numbered lines so prose or extra explanations are ignored.
     for line in raw_output.split("\n"):
         line = line.strip()
         if line and line[0].isdigit():

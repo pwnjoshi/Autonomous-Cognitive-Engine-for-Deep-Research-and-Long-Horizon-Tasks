@@ -46,7 +46,7 @@ def judge_output(task: str, final_output: str) -> tuple[str, str]:
         "Return JSON only: {\"rating\":\"...\",\"reason\":\"...\"}."
     )
     response = client.chat.completions.create(
-        model="moonshotai/Kimi-K2-Thinking",
+        model="google/gemma-3-27b-it",
         messages=[
             {"role": "system", "content": prompt},
             {
